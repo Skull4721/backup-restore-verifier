@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# local config, secrets and data
+.env
+brv.yaml
+*.key
+keys.txt
+backup-store/
+demo-data/
+brv-status.html

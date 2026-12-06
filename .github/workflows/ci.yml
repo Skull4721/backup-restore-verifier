@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # pg_dump must be the same major version as the server (or newer).
+      PG_MAJOR: "16"
+      BRV_TEST_PG_HOST: localhost
+      BRV_TEST_PG_PORT: "5432"
+      BRV_TEST_PG_USER: postgres
+      BRV_TEST_PG_PASSWORD: postgres
+      BRV_TEST_PG_BIN: /usr/lib/postgresql/16/bin
+      BRV_REQUIRE_PG: "1"   # fail instead of skipping database tests
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install matching PostgreSQL client tools
+        run: |
+          if ! [ -x "/usr/lib/postgresql/${PG_MAJOR}/bin/pg_dump" ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends "postgresql-client-${PG_MAJOR}"
+          fi
+          "/usr/lib/postgresql/${PG_MAJOR}/bin/pg_dump" --version
+          PGPASSWORD=postgres psql -h localhost -U postgres -Atc "SHOW server_version"
+
+      - run: pip install -r requirements-dev.txt -e .
+
+      - name: Tests (real PostgreSQL, moto S3)
+        run: pytest --cov --cov-report=term --cov-fail-under=85
+
+      - name: CLI smoke test (demo data, backup, restore test, report)
+        env:
+          BRV_PG_PASSWORD: postgres
+        run: |
+          mkdir -p /tmp/brv-demo && cd /tmp/brv-demo
+          sed -e 's/user: backup_restore_verifier/user: postgres/' \
+              -e 's/database: backup_restore_verifier/database: brv_demo/' \
+              "$GITHUB_WORKSPACE/brv.example.yaml" > brv.yaml
+          PGPASSWORD=postgres psql -h localhost -U postgres -c "CREATE DATABASE brv_demo"
+          export BRV_KEYS="$(brv keygen --key-id ci)"
+          brv demo-seed
+          brv backup --verify
+          brv list
+          brv prune --dry-run
+          brv report --out status.html
+          test -s status.html

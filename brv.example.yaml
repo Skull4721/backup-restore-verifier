@@ -1,0 +1,73 @@
+# backup-restore-verifier configuration.
+# Copy to brv.yaml. Relative paths are relative to this file's folder.
+# Secrets are NOT stored here: each *_env setting names an environment variable.
+
+postgres:
+  host: localhost
+  port: 5432
+  user: backup_restore_verifier
+  database: backup_restore_verifier
+  maintenance_db: postgres        # used to create/drop scratch databases
+  password_env: BRV_PG_PASSWORD
+  # Folder holding pg_dump / pg_restore. Must be the server's major version or newer.
+  #   Debian/Ubuntu: /usr/lib/postgresql/16/bin
+  #   Windows:       C:/Program Files/PostgreSQL/16/bin
+  #   macOS (brew):  /opt/homebrew/opt/postgresql@16/bin
+  bin_dir: /usr/lib/postgresql/16/bin
+  timeout_seconds: 3600
+
+files:
+  path: ./demo-data/share         # the file share to back up (leave empty to skip)
+  exclude: ["*.tmp", "~$*", "Thumbs.db", ".DS_Store"]
+
+storage:
+  backend: local                  # local | s3
+  local:
+    path: ./backup-store
+  s3:
+    bucket: my-company-backups
+    prefix: brv
+    region: us-east-1
+    endpoint_url: null            # set for Backblaze B2, Wasabi, MinIO, ...
+
+encryption:
+  keys_env: BRV_KEYS              # "id:base64key,id:base64key"
+  key_file: null                  # or a file with one "id:base64key" per line
+  active_key_id_env: BRV_ACTIVE_KEY_ID
+
+retention:                        # grandfather-father-son
+  daily: 7
+  weekly: 4
+  monthly: 12
+  yearly: 2
+  incomplete_grace_hours: 24
+
+verification:
+  sample_files: 20                # files compared by SHA-256 on each restore test
+  rpo_target_hours: 26            # fail if the newest backup is older than this
+  rto_target_minutes: 60          # fail if the measured restore takes longer than this
+  sanity_checks:
+    - name: customers exist
+      sql: SELECT count(*) FROM shop.customers
+      expect_min: 1
+    - name: every invoice has an order
+      sql: >-
+        SELECT count(*) FROM shop.invoices i
+        LEFT JOIN shop.orders o ON o.id = i.order_id WHERE o.id IS NULL
+      expect_equals: 0
+    - name: newest order is recent enough
+      sql: SELECT extract(year FROM max(ordered_at))::int FROM shop.orders
+      expect_min: 2024
+
+notifications:
+  on_success: false               # also notify when everything passed
+  webhook:
+    url_env: BRV_WEBHOOK_URL
+  # email:
+  #   smtp_host: smtp.example.com
+  #   smtp_port: 587
+  #   starttls: true
+  #   username: alerts@example.com
+  #   password_env: BRV_SMTP_PASSWORD
+  #   sender: alerts@example.com
+  #   recipients: [it@example.com]

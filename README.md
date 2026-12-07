@@ -1,5 +1,7 @@
 # backup-restore-verifier
 
+[![CI](https://github.com/Skull4721/backup-restore-verifier/actions/workflows/ci.yml/badge.svg)](https://github.com/Skull4721/backup-restore-verifier/actions/workflows/ci.yml)
+
 > A backup you haven't restored is just a hope.
 
 `brv` backs up a small business's PostgreSQL database and file share, encrypts everything,
@@ -340,6 +342,26 @@ the OS cache. These numbers describe this demo only; a real database will take l
 is exactly why `brv` measures it on your own data every night.
 
 The full test suite took 11-30 s locally (other jobs were sharing the CPUs).
+
+## Tech stack
+
+| Area | Tools |
+|---|---|
+| Language | Python 3.12+ |
+| CLI | Typer |
+| Database | PostgreSQL (psycopg 3, pg_dump / pg_restore) |
+| Storage | Local disk and S3 (boto3) |
+| Encryption | AES-GCM authenticated encryption (cryptography) |
+| Config | YAML (PyYAML) |
+| Quality | pytest, moto (S3 mocks), Ruff |
+| CI | GitHub Actions with a real PostgreSQL service |
+
+## What CI checks
+
+Every push and pull request runs [GitHub Actions](.github/workflows/ci.yml):
+
+- **Lint**: Ruff lint; Ruff format check
+- **Test**: Tests (real PostgreSQL, moto S3); CLI smoke test (demo data, backup, restore test, report)
 
 ## Design decisions and trade-offs
 

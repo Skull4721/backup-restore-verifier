@@ -2,17 +2,11 @@
 
 [![CI](https://github.com/Skull4721/backup-restore-verifier/actions/workflows/ci.yml/badge.svg)](https://github.com/Skull4721/backup-restore-verifier/actions/workflows/ci.yml)
 
-> A backup you haven't restored is just a hope.
-
-`brv` backs up a small business's PostgreSQL database and file share, encrypts everything,
-and then **proves** each backup can be restored: it restores the newest backup into a
-throwaway database, checks row counts, runs sanity queries, compares files by hash, and
-records how long the restore took. If anything is off you get an alert and a non-zero exit
-code.
+`brv` backs up PostgreSQL databases and file shares, encrypts the backup data, and verifies restore integrity in a temporary database and directory. Verification checks row counts, sanity queries, file hashes and restore duration; failures produce an alert and non-zero exit code.
 
 ![Status report](docs/status-report.png)
 
-## The problem
+## Failure scenarios
 
 Small offices usually do have "backups": a nightly `pg_dump` to a USB disk, or a sync to a
 cloud bucket. What they rarely have is evidence those backups work. Common ways they fail
@@ -24,7 +18,7 @@ without anyone noticing:
 * nobody knows how long a restore takes, so "we'll restore from backup" has no time frame
 * the only good copy was deleted by a retention script
 
-`brv` turns "we have backups" into a pass/fail record you can show a manager or an auditor.
+Verification produces a pass/fail record and restore timing for operational review.
 
 ## Features
 
@@ -114,7 +108,7 @@ verifications/20261206T013000Z/20261206T013012Z.json
 | `brv/catalog.py` | what is in the store; verification history | yes |
 | `brv/cli.py` | Typer commands, exit codes, alerts | yes |
 
-## Backup basics, in plain words
+## Backup and recovery terminology
 
 ### The 3-2-1 rule
 
@@ -139,7 +133,7 @@ the off-site copy either.
   `pg_restore` + file extraction) and fails when it exceeds `rto_target_minutes`. That
   number is what you tell the owner when they ask "how long until we're back?"
 
-## Quick start (demo in under 5 minutes)
+## Quick start
 
 You need Python 3.12+ and PostgreSQL 16 (server and client tools). The demo password below
 is for local testing only.
@@ -410,7 +404,7 @@ Every push and pull request runs [GitHub Actions](.github/workflows/ci.yml):
 * The Windows Task Scheduler script (`scripts/nightly.ps1`) was written carefully but not
   run during development (no Windows machine available).
 
-## Ideas for later
+## Roadmap
 
 * `pg_dumpall --globals-only` as a third artifact
 * parallel `pg_restore -j` for faster restore tests on big databases

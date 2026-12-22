@@ -25,6 +25,7 @@ from .backup import BackupError, run_backup
 from .catalog import Catalog, VerificationRecord
 from .config import Config, ConfigError, find_config_path, load_config, load_keyring, pg_password
 from .crypto import CryptoError, Keyring, generate_key
+from .files import FilesError
 from .manifest import ManifestError
 from .notify import Alert, build_notifiers, dispatch
 from .pg import PgError, PgTools
@@ -242,9 +243,10 @@ def prune(
     """Apply the GFS retention policy (keeps unverified and the newest good backup)."""
     env = _env()
     catalog = Catalog(env.storage, env.keyring)
-    decisions = plan_retention(
-        [b.to_record() for b in catalog.list_backups()], env.cfg.retention, _now()
-    )
+    backups = catalog.list_backups()
+    if any(b.manifest_error for b in backups):
+        raise _fail("retention suspended: inaccessible or invalid manifest", EXIT_PRUNE_FAILED)
+    decisions = plan_retention([b.to_record() for b in backups], env.cfg.retention, _now())
     for d in decisions:
         action = typer.style("keep  ", fg="green") if d.keep else typer.style("DELETE", fg="red")
         typer.echo(f"{action} {d.backup_id:<22} {', '.join(d.reasons)}")
@@ -304,7 +306,15 @@ def restore(
             files_to=files_to,
             overwrite=overwrite,
         )
-    except (RestoreError, PgError, StorageError, CryptoError, ManifestError) as exc:
+    except (
+        RestoreError,
+        PgError,
+        StorageError,
+        CryptoError,
+        ManifestError,
+        FilesError,
+        OSError,
+    ) as exc:
         raise _fail(str(exc), EXIT_RESTORE_FAILED) from exc
     typer.echo(f"Restored backup {result.backup_id}.")
     if result.previous_database_kept_as:
@@ -334,7 +344,17 @@ def report(
         now=_now(),
         rpo_target_hours=env.cfg.verification.rpo_target_hours,
     )
-    out.write_text(html, encoding="utf-8")
+    import tempfile
+
+    if out.is_symlink():
+        raise _fail("report path cannot be a symbolic link", EXIT_CONFIG)
+    with tempfile.NamedTemporaryFile(dir=out.parent, delete=False) as fh:
+        tmp = Path(fh.name)
+    try:
+        tmp.write_text(html, encoding="utf-8")
+        tmp.replace(out)
+    finally:
+        tmp.unlink(missing_ok=True)
     typer.echo(f"Wrote {out}")
 
 
@@ -359,6 +379,10 @@ def demo_seed(
     from .demo import seed_database, seed_files
 
     env = _env()
+    if env.cfg.files.path and files:
+        root = env.cfg.resolve_path(env.cfg.files.path)
+        if root.exists() and (not root.is_dir() or any(root.iterdir())):
+            raise _fail("sample files require an empty directory", EXIT_CONFIG)
     try:
         counts = seed_database(env.pg, customers=customers, orders=orders)
     except PgError as exc:
@@ -366,7 +390,10 @@ def demo_seed(
     typer.echo(f"Seeded {sum(counts.values()):,} rows in {len(counts)} tables.")
     if env.cfg.files.path and files:
         root = env.cfg.resolve_path(env.cfg.files.path)
-        seed_files(root, files)
+        try:
+            seed_files(root, files)
+        except (PgError, OSError) as exc:
+            raise _fail(str(exc), EXIT_CONFIG) from exc
         typer.echo(f"Created {files} demo files in {root}.")
 
 

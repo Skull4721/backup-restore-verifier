@@ -23,6 +23,7 @@ calendar rather than by special cases.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Hashable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -48,7 +49,11 @@ class RetentionPolicy:
             value = getattr(self, name)
             if not isinstance(value, int) or isinstance(value, bool) or value < 0:
                 raise ValueError(f"retention.{name} must be a whole number >= 0")
-        if self.incomplete_grace_hours < 0:
+        if (
+            type(self.incomplete_grace_hours) not in (float, int)
+            or not math.isfinite(self.incomplete_grace_hours)
+            or self.incomplete_grace_hours < 0
+        ):
             raise ValueError("retention.incomplete_grace_hours must be >= 0")
 
 

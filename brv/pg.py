@@ -28,7 +28,7 @@ class PgError(Exception):
 
 
 def validate_dbname(name: str) -> str:
-    if not _SAFE_DBNAME.match(name):
+    if not _SAFE_DBNAME.fullmatch(name):
         raise PgError(
             f"invalid database name {name!r}: use letters, digits, '_', '-' or '$' "
             "(max 63 characters, not starting with a digit)"
@@ -158,25 +158,26 @@ class PgTools:
             except psycopg.Error as exc:
                 raise PgError(f"could not drop database {name!r}: {exc}") from exc
 
-    def rename_database(self, old: str, new: str) -> None:
-        validate_dbname(old)
-        validate_dbname(new)
-        with self.connect(self.cfg.maintenance_db, autocommit=True) as conn:
-            try:
-                conn.execute(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = %s AND pid <> pg_backend_pid()",
-                    (old,),
-                )
-                conn.execute(
-                    sql.SQL("ALTER DATABASE {} RENAME TO {}").format(
-                        sql.Identifier(old), sql.Identifier(new)
+    def publish_restore(self, staging: str, target: str, previous: str | None) -> None:
+        """Publish in one transaction. Active clients cause a clean refusal."""
+        for name in (staging, target, previous):
+            if name is not None:
+                validate_dbname(name)
+        pairs = [(staging, target)]
+        if previous:
+            pairs.insert(0, (target, previous))
+        try:
+            with self.connect(self.cfg.maintenance_db) as conn:
+                for old, new in pairs:
+                    conn.execute(
+                        sql.SQL("ALTER DATABASE {} RENAME TO {}").format(
+                            sql.Identifier(old), sql.Identifier(new)
+                        )
                     )
-                )
-            except psycopg.Error as exc:
-                raise PgError(f"could not rename database {old!r} to {new!r}: {exc}") from exc
+                conn.commit()
+        except psycopg.Error as exc:
+            raise PgError(f"could not publish staged restore: {exc}") from exc
 
-    # ---- data ------------------------------------------------------------
     @staticmethod
     def row_counts(conn: psycopg.Connection) -> dict[str, int]:
         """Exact row count for every user table, keyed by 'schema.table'."""

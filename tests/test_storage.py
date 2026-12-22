@@ -141,3 +141,11 @@ def test_open_storage_factory(tmp_path: Path, aws_env: None) -> None:
     with mock_aws():
         cfg = Config(storage=StorageConfig(backend="s3", s3=S3StorageConfig(bucket="b")))
         assert isinstance(open_storage(cfg), S3Storage)
+
+
+def test_local_rejects_linked_directories(tmp_path):
+    storage = LocalStorage(tmp_path / "store")
+    (storage.root / "link").symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(StorageError):
+        storage.put_bytes(b"data", "link/out")
+    assert not (tmp_path / "out").exists()

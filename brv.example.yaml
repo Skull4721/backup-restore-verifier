@@ -1,5 +1,5 @@
 # backup-restore-verifier configuration.
-# Copy to brv.yaml. Relative paths are relative to this file's folder.
+# Relative paths are based on the configuration directory.
 # Secrets are NOT stored here: each *_env setting names an environment variable.
 
 postgres:

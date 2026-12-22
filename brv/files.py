@@ -45,12 +45,16 @@ def scan_directory(root: Path, exclude: Sequence[str] = ()) -> ScanResult:
     if not root.is_dir():
         raise FilesError(f"files.path {root} is not a directory")
     result = ScanResult()
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+
+    def fail(exc: OSError) -> None:
+        raise FilesError("could not read part of the share") from exc
+
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=fail):
         base = Path(dirpath)
         kept_dirs = []
         for d in sorted(dirnames):
             rel = (base / d).relative_to(root).as_posix()
-            if (base / d).is_symlink():
+            if (base / d).is_symlink() or (base / d).is_junction():
                 result.skipped.append(rel + "/ (symlink)")
             elif not is_excluded(rel, exclude):
                 kept_dirs.append(d)
@@ -85,14 +89,21 @@ class _HashingReader:
 def create_archive(root: Path, rel_paths: Sequence[str], out_path: Path) -> dict[str, FileEntry]:
     """Write a tar.gz of ``rel_paths`` and return the inventory of what went in."""
     inventory: dict[str, FileEntry] = {}
-    with tarfile.open(out_path, "w:gz", compresslevel=6) as tar:
+    with tarfile.open(out_path, "w:gz", compresslevel=6, dereference=True) as tar:
         for rel in rel_paths:
             path = root / rel
             try:
+                if not path.resolve().is_relative_to(root.resolve()) or path.is_symlink():
+                    raise FilesError(f"source path changed: {rel}")
+                before = path.lstat()
+                if not stat.S_ISREG(before.st_mode):
+                    raise FilesError("source is no longer regular")
                 fh = path.open("rb")
             except FileNotFoundError:
                 continue  # deleted between scan and archive; not an error for a live share
             with fh:
+                if not os.path.samestat(before, os.fstat(fh.fileno())):
+                    raise FilesError(f"source file changed: {rel}")
                 info = tar.gettarinfo(fileobj=fh, arcname=rel)
                 info.uname = info.gname = ""
                 info.uid = info.gid = 0
@@ -101,6 +112,9 @@ def create_archive(root: Path, rel_paths: Sequence[str], out_path: Path) -> dict
                     tar.addfile(info, fileobj=reader)  # type: ignore[arg-type]
                 except OSError as exc:
                     raise FilesError(f"could not archive {rel}: {exc}") from exc
+                after = os.fstat(fh.fileno())
+                if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                    raise FilesError(f"source changed while archiving: {rel}")
                 inventory[rel] = FileEntry(sha256=reader.digest.hexdigest(), size=info.size)
     return inventory
 
@@ -112,10 +126,24 @@ def archive_members(archive: Path) -> list[str]:
 
 def extract_archive(archive: Path, dest: Path) -> None:
     """Extract safely: the 'data' filter blocks absolute paths, '..' and device files."""
-    dest.mkdir(parents=True, exist_ok=True)
+    if dest.is_symlink() or (dest.exists() and (not dest.is_dir() or any(dest.iterdir()))):
+        raise FilesError("restore directory must be empty and unlinked")
+    dest.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         with tarfile.open(archive, "r:gz") as tar:
-            tar.extractall(dest, filter="data")
+            seen = set()
+            for member in tar:
+                name = member.name
+                if (
+                    not member.isfile()
+                    or name in seen
+                    or ":" in name
+                    or "\\" in name
+                    or any(part in ("", ".", "..") for part in name.split("/"))
+                ):
+                    raise FilesError("archive contains a duplicate or unsafe entry")
+                seen.add(name)
+                tar.extract(member, dest, filter="data")
     except (tarfile.TarError, OSError, EOFError) as exc:
         raise FilesError(f"could not extract file archive: {exc}") from exc
 

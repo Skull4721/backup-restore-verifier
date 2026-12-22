@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +30,8 @@ def new_backup_id(now: datetime) -> str:
 
 def parse_backup_id(backup_id: str) -> datetime:
     """Backup IDs are UTC timestamps, optionally with a '-N' suffix for same-second runs."""
+    if not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?", backup_id):
+        raise ValueError("invalid backup ID")
     return datetime.strptime(backup_id.split("-")[0], BACKUP_ID_FORMAT).replace(tzinfo=UTC)
 
 

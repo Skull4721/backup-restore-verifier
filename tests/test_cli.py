@@ -144,8 +144,8 @@ def test_restore_confirmation_guard(config_file: Path, cfg: Config, tmp_path: Pa
     finally:
         with admin_connect() as conn:
             rows = conn.execute(
-                "SELECT datname FROM pg_database WHERE datname LIKE %s",
-                (cfg.postgres.database + "%",),
+                "SELECT datname FROM pg_database WHERE datname = %s OR starts_with(datname,%s)",
+                (target, cfg.postgres.database + "_pre_restore_"),
             ).fetchall()
             for (name,) in rows:
                 if name != cfg.postgres.database:
@@ -216,11 +216,11 @@ def test_list_empty_and_misc(config_file: Path) -> None:
     assert runner.invoke(app, ["version"]).output.strip() == "0.1.0"
 
 
-def test_demo_seed(config_file: Path, cfg: Config, tmp_path: Path) -> None:
+def test_demo_refuses_existing_shop(config_file: Path, cfg: Config, tmp_path: Path) -> None:
     data = yaml.safe_load(config_file.read_text())
     data["files"]["path"] = str(tmp_path / "fresh-share")
     config_file.write_text(yaml.safe_dump(data))
     result = brv(config_file, "demo-seed", "--customers", "5", "--orders", "20", "--files", "6")
-    assert result.exit_code == 0, result.output
-    assert "Created 6 demo files" in result.output
-    assert len(list((tmp_path / "fresh-share").rglob("*.*"))) == 7  # + excluded lock file
+    assert result.exit_code != 0
+    assert "existing shop schema" in result.output
+    assert not (tmp_path / "fresh-share").exists()

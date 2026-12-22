@@ -250,10 +250,8 @@ def test_same_second_backups_get_unique_ids(
     fixed = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
     a = run_backup(cfg, store, keyring, pg, clock=lambda: fixed, include_files=False)
     b = run_backup(cfg, store, keyring, pg, clock=lambda: fixed, include_files=False)
-    assert (a.manifest.backup_id, b.manifest.backup_id) == (
-        "20260102T030405Z",
-        "20260102T030405Z-2",
-    )
+    assert a.manifest.backup_id != b.manifest.backup_id
+    assert all(r.manifest.backup_id.startswith("20260102T030405Z-") for r in (a, b))
     assert b.manifest.files == {}
 
 
@@ -413,3 +411,44 @@ def test_old_pg_dump_is_rejected_before_backup(
     with pytest.raises(BackupError, match="pg_dump 9 cannot dump a PostgreSQL"):
         run_backup(cfg, store, keyring, pg)
     assert store.list_keys() == []
+
+
+def test_rejects_corrupt_files_before_database_swap(cfg, pg, store, keyring, tmp_path):
+    m = run_backup(cfg, store, keyring, pg).manifest
+    store.put_bytes(b"broken", m.artifact("files").key)
+    with pg.connect() as conn:
+        conn.execute("DELETE FROM shop.invoices")
+        conn.commit()
+    with pytest.raises(RestoreError, match="checksum"):
+        restore_backup(
+            store,
+            keyring,
+            pg,
+            backup_id=m.backup_id,
+            target_db=cfg.postgres.database,
+            overwrite=True,
+            files_to=tmp_path / "restored",
+        )
+    assert query(pg, cfg.postgres.database, "SELECT count(*) FROM shop.invoices") == [(0,)]
+
+
+def test_unsigned_history_cannot_authorize_pruning(cfg, pg, store, keyring):
+    m = run_backup(cfg, store, keyring, pg).manifest
+    catalog = Catalog(store, keyring)
+    rec = run_verification(cfg, store, keyring, pg, save=False)
+    store.put_bytes(rec.to_json(), f"verifications/{m.backup_id}/test.json")
+    assert not catalog.verifications(m.backup_id)
+
+
+def test_many_rows_fail_single_result_check(cfg, pg, store, keyring):
+    cfg = replace(
+        cfg,
+        verification=replace(
+            cfg.verification,
+            sanity_checks=(
+                SanityCheck(name="multiple", sql="SELECT 1 UNION ALL SELECT 1", expect_equals=1),
+            ),
+        ),
+    )
+    run_backup(cfg, store, keyring, pg)
+    assert not run_verification(cfg, store, keyring, pg).passed

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import platform
 import random
 import secrets
@@ -68,7 +69,7 @@ def _as_number(value: Any) -> float | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, int | float | Decimal):
-        return float(value)
+        return float(value) if math.isfinite(value) else None
     return None
 
 
@@ -97,7 +98,7 @@ def evaluate_sanity(check: SanityCheck, value: Any) -> tuple[bool, str]:
 def scratch_db_name(prefix: str, backup_id: str, token: str | None = None) -> str:
     token = token or secrets.token_hex(4)
     safe_id = "".join(c for c in backup_id.lower() if c.isalnum() or c == "_")
-    return f"{prefix}{safe_id}_{token}"[:63]
+    return (prefix + safe_id)[: 62 - len(token)] + "_" + token
 
 
 def format_duration(seconds: float | None) -> str:
@@ -255,12 +256,13 @@ def _check_restored(
         for s in sanity:
             with checks.check(f"sanity: {s.name}") as out:
                 try:
-                    row = conn.execute(s.sql).fetchone()  # type: ignore[arg-type]
+                    conn.execute("SET LOCAL statement_timeout = '60s'")
+                    rows = conn.execute(s.sql).fetchmany(2)  # type: ignore[arg-type]
                 finally:
                     conn.rollback()
-                if row is None or len(row) != 1:
+                if len(rows) != 1 or len(rows[0]) != 1:
                     raise _CheckFailedError("query must return exactly one row with one column")
-                ok, detail = evaluate_sanity(s, row[0])
+                ok, detail = evaluate_sanity(s, rows[0][0])
                 if not ok:
                     raise _CheckFailedError(detail)
                 out["detail"] = detail
@@ -372,6 +374,8 @@ def run_verification(
                 3,
             )
         record.rpo_seconds = round((clock() - manifest.created).total_seconds(), 1)
+        if record.rpo_seconds < 0:
+            checks.add("backup time", False, "backup date is in the future")
         _check_targets(cfg, record, checks)
 
     record.checks = checks.results

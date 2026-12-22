@@ -15,10 +15,10 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any
 
-from .crypto import Keyring
-from .manifest import Manifest, load_manifest, parse_backup_id
+from .crypto import KeyConfigError, Keyring, sign, verify_signature
+from .manifest import Manifest, ManifestError, load_manifest, parse_backup_id
 from .retention import BackupRecord, VerificationState
-from .storage import ObjectNotFoundError, Storage
+from .storage import ObjectNotFoundError, Storage, StorageError
 
 BACKUPS = "backups/"
 VERIFICATIONS = "verifications/"
@@ -107,23 +107,60 @@ class Catalog:
         return groups
 
     def load_manifest(self, backup_id: str) -> Manifest:
-        return load_manifest(self.storage.get_bytes(manifest_key(backup_id)), self.keyring)
+        try:
+            parse_backup_id(backup_id)
+        except ValueError as exc:
+            raise ManifestError("invalid backup ID") from exc
+        manifest = load_manifest(self.storage.get_bytes(manifest_key(backup_id)), self.keyring)
+        if manifest.backup_id != backup_id or not manifest.artifacts:
+            raise ManifestError("wrong or empty backup manifest")
+        names = set()
+        for art in manifest.artifacts:
+            filename = {"database": "database.dump.enc", "files": "files.tar.gz.enc"}.get(art.name)
+            if not filename or art.name in names or art.key != f"{BACKUPS}{backup_id}/{filename}":
+                raise ManifestError("invalid artifact location or type")
+            names.add(art.name)
+        return manifest
 
     def verifications(self, backup_id: str) -> list[VerificationRecord]:
         records = []
         for key in self.storage.list_keys(f"{VERIFICATIONS}{backup_id}/"):
             try:
-                records.append(
-                    VerificationRecord.from_dict(json.loads(self.storage.get_bytes(key)))
-                )
-            except (ValueError, TypeError, ObjectNotFoundError):
+                if self.keyring is None:
+                    continue
+                doc = json.loads(self.storage.get_bytes(key))
+                if not isinstance(doc, dict) or not isinstance(doc.get("signature"), str):
+                    continue
+                record = VerificationRecord.from_dict(doc["record"])
+                if record.backup_id == backup_id and verify_signature(
+                    b"verification:" + record.to_json(),
+                    self.keyring.get(doc["key_id"]),
+                    doc["signature"],
+                ):
+                    records.append(record)
+            except (
+                ValueError,
+                TypeError,
+                KeyError,
+                AttributeError,
+                KeyConfigError,
+                ObjectNotFoundError,
+            ):
                 continue
         return sorted(records, key=lambda r: r.started_at)
 
     def save_verification(self, record: VerificationRecord) -> str:
         stamp = record.started_at.replace(":", "").replace("-", "").replace("+0000", "Z")
         key = f"{VERIFICATIONS}{record.backup_id}/{stamp}.json"
-        self.storage.put_bytes(record.to_json(), key)
+        if self.keyring is None:
+            raise StorageError("verification records require a signing key")
+        raw = record.to_json()
+        doc = {
+            "record": json.loads(raw),
+            "key_id": self.keyring.active_key_id,
+            "signature": sign(b"verification:" + raw, self.keyring.active_key),
+        }
+        self.storage.put_bytes(json.dumps(doc).encode(), key)
         return key
 
     def list_backups(self) -> list[BackupSummary]:

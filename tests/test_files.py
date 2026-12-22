@@ -118,3 +118,14 @@ def test_choose_sample() -> None:
     assert choose_sample(paths, 500) == sorted(paths)
     assert choose_sample(paths, 0) == []
     assert choose_sample([], 5) == []
+
+
+def test_archive_rejects_link_member(tmp_path):
+    archive = tmp_path / "link.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        member = tarfile.TarInfo("linked")
+        member.type = tarfile.SYMTYPE
+        member.linkname = "other"
+        tar.addfile(member)
+    with pytest.raises(FilesError):
+        extract_archive(archive, tmp_path / "output")

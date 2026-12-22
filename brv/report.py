@@ -45,7 +45,7 @@ main { max-width:1180px; margin:0 auto; padding:24px 32px 48px; }
 .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
 .card .label { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
 .card .value { font-size:24px; font-weight:600; margin-top:4px; }
-.card .sub { color:var(--muted); font-size:13px; }
+.card .sub { overflow-wrap:anywhere; color:var(--muted); font-size:13px; }
 .card.bad { border-color:#f1b5ae; background:var(--fail-bg); }
 .card.good { border-color:#b5e0c4; }
 h2 { font-size:16px; margin:32px 0 12px; }
@@ -58,7 +58,7 @@ th { background:#eef0f4; font-weight:600; font-size:12px; color:var(--muted);
 tr:last-child td { border-bottom:none; }
 td.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
 td.nowrap { white-space:nowrap; }
-code { font:13px ui-monospace,SFMono-Regular,Consolas,monospace; }
+code { overflow-wrap:anywhere; font:13px ui-monospace,SFMono-Regular,Consolas,monospace; }
 .badge { display:inline-block; padding:1px 9px; border-radius:999px; font-size:12px;
          font-weight:600; }
 .badge.pass { color:var(--pass); background:var(--pass-bg); }
@@ -149,7 +149,7 @@ def render_report(
             )
         )
     else:
-        cards.append(("Last restore test", "never", "run 'brv verify --latest'", True))
+        cards.append(("Last restore test", "never", "no signed results yet", True))
     total = sum(b.manifest.total_size for b in complete if b.manifest)
     cards.append(("Stored backups", str(len(complete)), human_bytes(total) + " encrypted", False))
 

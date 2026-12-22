@@ -20,7 +20,7 @@ class ObjectNotFoundError(StorageError):
 
 def validate_key(key: str) -> str:
     """Reject keys that could escape the storage root or are ambiguous."""
-    if not key or key.startswith("/") or "\\" in key:
+    if not key or ":" in key or "\x00" in key or key.startswith("/") or "\\" in key:
         raise StorageError(f"invalid storage key: {key!r}")
     if any(part in ("", ".", "..") for part in key.split("/")):
         raise StorageError(f"invalid storage key: {key!r}")

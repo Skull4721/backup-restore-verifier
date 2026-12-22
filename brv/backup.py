@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import platform
+import secrets
 import tempfile
 import time
 from collections.abc import Callable
@@ -12,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import __version__
-from .catalog import BACKUPS, Catalog, manifest_key
+from .catalog import BACKUPS, manifest_key
 from .config import Config
 from .crypto import Keyring, encrypt_file
 from .files import FilesError, create_archive, scan_directory
@@ -37,16 +38,6 @@ class BackupResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def _unique_id(catalog: Catalog, now: datetime) -> str:
-    base = new_backup_id(now)
-    existing = catalog.backup_ids()
-    backup_id, n = base, 1
-    while backup_id in existing:
-        n += 1
-        backup_id = f"{base}-{n}"
-    return backup_id
-
-
 def run_backup(
     cfg: Config,
     storage: Storage,
@@ -65,10 +56,10 @@ def run_backup(
     if not include_database and not include_files:
         raise BackupError("nothing to back up: enable the database and/or set files.path")
 
-    catalog = Catalog(storage, keyring)
     started = clock()
     t_start = time.perf_counter()
-    backup_id = _unique_id(catalog, started)
+    # Independent writers must never share object names, even across machines.
+    backup_id = f"{new_backup_id(started)}-{secrets.randbits(96)}"
     prefix = f"{BACKUPS}{backup_id}/"
     manifest = Manifest(
         backup_id=backup_id,
@@ -79,7 +70,6 @@ def run_backup(
         tool_versions={"brv": __version__, "python": platform.python_version()},
     )
     warnings: list[str] = []
-    uploaded: list[str] = []
     log.info("backup %s starting", backup_id)
 
     try:
@@ -113,10 +103,16 @@ def run_backup(
             if include_files:
                 assert files_root is not None
                 t0 = time.perf_counter()
+                if cfg.storage.backend == "local":
+                    store = cfg.resolve_path(cfg.storage.local.path).resolve()
+                    if store.is_relative_to(files_root.resolve()):
+                        raise BackupError("backup store must be outside the file share")
                 scan = scan_directory(files_root, cfg.files.exclude)
                 warnings.extend(f"skipped {s}" for s in scan.skipped)
                 archive_path = tmp / ARTIFACT_FILENAMES[FILES_ARTIFACT]
                 manifest.files = create_archive(files_root, scan.files, archive_path)
+                if len(manifest.files) != len(scan.files):
+                    raise FilesError("source files disappeared while archiving")
                 manifest.timings["archive_seconds"] = round(time.perf_counter() - t0, 3)
                 manifest.source["files_path"] = str(cfg.files.path)
                 plain[FILES_ARTIFACT] = archive_path
@@ -138,7 +134,6 @@ def run_backup(
                 t0 = time.perf_counter()
                 storage.put_file(enc_path, key)
                 upload_total += time.perf_counter() - t0
-                uploaded.append(key)
                 manifest.artifacts.append(
                     Artifact(
                         name=name,
@@ -157,11 +152,8 @@ def run_backup(
             manifest.timings["total_seconds"] = round(time.perf_counter() - t_start, 3)
             storage.put_bytes(dump_manifest(manifest, keyring), manifest_key(backup_id))
     except (PgError, FilesError, StorageError, OSError) as exc:
-        for key in uploaded:
-            try:
-                storage.delete(key)
-            except StorageError:  # pragma: no cover - best effort cleanup
-                log.warning("could not remove partial upload %s", key)
+        # A failed response can follow a successful manifest PUT. Leave ambiguous
+        # uploads for reconciliation instead of deleting potentially committed data.
         raise BackupError(f"backup {backup_id} failed: {exc}") from exc
 
     log.info("backup %s complete in %.2fs", backup_id, manifest.timings["total_seconds"])

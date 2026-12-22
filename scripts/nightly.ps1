@@ -3,14 +3,6 @@
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)   # folder that holds brv.yaml
 
-# Load KEY=VALUE lines from .env into this process (BRV_KEYS, BRV_PG_PASSWORD, ...)
-if (Test-Path .env) {
-    Get-Content .env | Where-Object { $_ -match '^\s*[A-Za-z_][A-Za-z0-9_]*=' } | ForEach-Object {
-        $name, $value = $_ -split '=', 2
-        [Environment]::SetEnvironmentVariable($name.Trim(), $value.Trim(), 'Process')
-    }
-}
-
 $brv = if ($env:BRV) { $env:BRV } else { 'brv' }
 
 & $brv backup --verify
@@ -20,4 +12,5 @@ if ($status -eq 0) {
     $status = $LASTEXITCODE
 }
 & $brv report --out brv-status.html
+if ($status -eq 0) { $status = $LASTEXITCODE }
 exit $status

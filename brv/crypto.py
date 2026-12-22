@@ -91,7 +91,7 @@ class Keyring:
 
 
 def _validate_key_id(key_id: str) -> None:
-    if not key_id or len(key_id) > 64:
+    if not key_id or not key_id.isascii() or len(key_id) > 64:
         raise KeyConfigError("key id must be 1-64 characters")
     if not all(c.isalnum() or c in "-_." for c in key_id):
         raise KeyConfigError(f"key id {key_id!r} may only contain letters, digits, '-', '_', '.'")

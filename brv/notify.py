@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import smtplib
+import ssl
 import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -48,8 +49,12 @@ class WebhookNotifier:
     name = "webhook"
 
     def __init__(self, url: str, timeout: int = 10) -> None:
-        if urlparse(url).scheme not in ("http", "https"):
-            raise ValueError("webhook URL must start with http:// or https://")
+        if (
+            urlparse(url).scheme != "https"
+            or not urlparse(url).hostname
+            or urlparse(url).username is not None
+        ):
+            raise ValueError("webhook requires an HTTPS URL without embedded credentials")
         self.url = url
         self.timeout = timeout
 
@@ -95,9 +100,11 @@ class EmailNotifier:
         return msg
 
     def send(self, alert: Alert) -> None:
+        if self.cfg.username and self.cfg.starttls is not True:
+            raise ValueError("SMTP authentication requires TLS")
         with smtplib.SMTP(self.cfg.smtp_host, self.cfg.smtp_port, timeout=30) as smtp:
             if self.cfg.starttls:
-                smtp.starttls()
+                smtp.starttls(context=ssl.create_default_context())
             if self.cfg.username:
                 smtp.login(self.cfg.username, self.password or "")
             smtp.send_message(self.message(alert))
@@ -128,7 +135,7 @@ def dispatch(alert: Alert, notifiers: Sequence[Notifier], on_success: bool = Fal
         try:
             notifier.send(alert)
         except Exception as exc:  # noqa: BLE001 - one broken channel must not stop the others
-            message = f"{notifier.name} notification failed: {exc}"
+            message = f"{notifier.name} notification failed: {type(exc).__name__}"
             log.error(message)
             errors.append(message)
     return errors

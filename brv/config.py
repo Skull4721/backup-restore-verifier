@@ -194,12 +194,21 @@ def parse_config(raw: Mapping[str, Any], base_dir: Path) -> Config:
     verification = _build(
         VerificationConfig, {**verification_raw, "sanity_checks": checks}, "verification"
     )
-    if verification.sample_files < 0:
+    import math
+
+    for target in (verification.rpo_target_hours, verification.rto_target_minutes):
+        if target is not None and (
+            type(target) not in (float, int) or not math.isfinite(target) or target < 0
+        ):
+            raise ConfigError("recovery targets must be finite nonnegative numbers")
+    if type(verification.sample_files) is not int or verification.sample_files < 0:
         raise ConfigError("verification.sample_files must be >= 0")
 
     notif_raw = dict(_section(raw, "notifications"))
     webhook_raw = notif_raw.pop("webhook", None)
     email_raw = notif_raw.pop("email", None)
+    if type(notif_raw.get("on_success", False)) is not bool:
+        raise ConfigError("on_success must be boolean")
     notifications = NotificationConfig(
         on_success=bool(notif_raw.pop("on_success", False)),
         webhook=_build(WebhookConfig, webhook_raw, "notifications.webhook")
@@ -249,7 +258,7 @@ def load_config(path: Path) -> Config:
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
-        raise ConfigError(f"could not parse {path}: {exc}") from exc
+        raise ConfigError(f"could not parse {path}") from exc
     if not isinstance(raw, Mapping):
         raise ConfigError(f"{path} must contain a YAML mapping")
     return parse_config(raw, base_dir=path.resolve().parent)

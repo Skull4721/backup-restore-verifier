@@ -9,10 +9,9 @@ from __future__ import annotations
 import random
 from pathlib import Path
 
-from .pg import PgTools
+from .pg import PgError, PgTools
 
 SCHEMA = [
-    "DROP SCHEMA IF EXISTS shop CASCADE",
     "CREATE SCHEMA shop",
     """CREATE TABLE shop.customers (
         id integer PRIMARY KEY,
@@ -54,6 +53,8 @@ def seed_database(pg: PgTools, customers: int = 500, orders: int = 5000) -> dict
     """(Re)create the ``shop`` schema with deterministic generated data."""
     products = 200
     with pg.connect() as conn:
+        if conn.execute("SELECT 1 FROM pg_namespace WHERE nspname='shop'").fetchone():
+            raise PgError("refusing to replace an existing shop schema")
         for statement in SCHEMA:
             conn.execute(statement)  # type: ignore[arg-type]
         conn.execute(
@@ -98,6 +99,9 @@ def seed_database(pg: PgTools, customers: int = 500, orders: int = 5000) -> dict
 
 def seed_files(root: Path, count: int = 60, seed: int = 7) -> int:
     """Create a small office file share: text notes, CSV exports and binary 'scans'."""
+    if root.is_symlink() or (root.exists() and (not root.is_dir() or any(root.iterdir()))):
+        raise PgError("sample files require an empty directory")
+    (root / "shared").mkdir(parents=True, exist_ok=True)
     rng = random.Random(seed)  # noqa: S311 - demo content, not security
     folders = ["invoices/2025", "invoices/2026", "hr/policies", "shared/scans", "exports"]
     for i in range(count):

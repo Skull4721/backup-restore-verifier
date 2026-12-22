@@ -147,7 +147,7 @@ def test_dispatch_collects_errors_and_respects_on_success() -> None:
     good.name, bad.name = "good", "bad"
     bad.send.side_effect = RuntimeError("down")
     errors = dispatch(ALERT, [bad, good])
-    assert errors == ["bad notification failed: down"]
+    assert errors == ["bad notification failed: RuntimeError"]
     good.send.assert_called_once_with(ALERT)
 
     ok_alert = Alert("verification_passed", "ok", "fine", ok=True)

@@ -17,11 +17,18 @@ class LocalStorage(Storage):
     name = "local"
 
     def __init__(self, root: Path) -> None:
-        self.root = Path(root)
+        self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _path(self, key: str) -> Path:
-        return self.root.joinpath(*validate_key(key).split("/"))
+        path = self.root
+        for part in validate_key(key).split("/"):
+            path = path / part
+            if path.is_symlink() or path.is_junction():
+                raise StorageError("linked storage paths are not supported")
+        if not path.resolve().is_relative_to(self.root):
+            raise StorageError("path outside storage")
+        return path
 
     def _atomic_write(self, key: str, writer) -> None:  # type: ignore[no-untyped-def]
         target = self._path(key)
@@ -70,7 +77,7 @@ class LocalStorage(Storage):
     def list_keys(self, prefix: str = "") -> list[str]:
         keys = []
         for path in self.root.rglob("*"):
-            if path.is_file() and not path.name.endswith(TMP_SUFFIX):
+            if not path.is_symlink() and path.is_file() and not path.name.endswith(TMP_SUFFIX):
                 key = path.relative_to(self.root).as_posix()
                 if key.startswith(prefix):
                     keys.append(key)
